@@ -75,6 +75,11 @@ struct AppNetworkUsage: Identifiable, Sendable {
     var totalBps: UInt64 { downloadBps.addingClamped(uploadBps) }
 }
 
+func activeAppNetworkUsage(_ usage: [AppNetworkUsage], limit: Int = 3) -> [AppNetworkUsage] {
+    guard limit > 0 else { return [] }
+    return Array(usage.lazy.filter { $0.totalBps > 0 }.prefix(limit))
+}
+
 struct AppNetworkCalculator {
     private struct Previous {
         let sample: ProcessNetworkSample

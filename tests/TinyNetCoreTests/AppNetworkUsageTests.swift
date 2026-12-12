@@ -122,6 +122,42 @@ func clampsAppOverflowAndSorts() {
     #expect(values[0].totalBps == .max)
 }
 
+@Test("Removes processes without network speed and limits visible rows")
+func filtersOutZeroSpeedProcesses() {
+    var calculator = AppNetworkCalculator()
+    let apps = (0..<6).map {
+        NetworkApplication(id: "/Applications/App\($0).app", name: "App\($0)", bundlePath: nil)
+    }
+    let baseline = apps.enumerated().map { index, app in
+        process(Int32(index + 1), 1_000, 1_000, app: app)
+    }
+    #expect(activeAppNetworkUsage(calculator.push(baseline, timestampMs: 1_000)).isEmpty)
+
+    let allActive = apps.enumerated().map { index, app in
+        process(Int32(index + 1), 1_000 + UInt64((index + 1) * 100), 1_000, app: app)
+    }
+    let topThree = activeAppNetworkUsage(calculator.push(allActive, timestampMs: 2_000))
+    #expect(topThree.map(\.application.name) == ["App5", "App4", "App3"])
+
+    let twoActive = [
+        process(1, 1_100, 1_000, app: apps[0]), // no delta -> 0 B/s, removed
+        process(2, 1_200, 1_500, app: apps[1]), // upload 500 B/s -> stays
+        process(3, 1_300, 1_000, app: apps[2]), // no delta -> 0 B/s, removed
+        process(4, 2_400, 1_000, app: apps[3]), // download 1000 B/s -> stays
+    ]
+    let remaining = activeAppNetworkUsage(calculator.push(twoActive, timestampMs: 3_000))
+    #expect(remaining.map(\.application.name) == ["App3", "App1"])
+
+    let allIdle = activeAppNetworkUsage(calculator.push(twoActive, timestampMs: 4_000))
+    #expect(allIdle.isEmpty)
+
+    let resumed = activeAppNetworkUsage(calculator.push([
+        process(1, 1_600, 1_000, app: apps[0]),
+    ], timestampMs: 5_000))
+    #expect(resumed.map(\.application.name) == ["App0"])
+    #expect(resumed[0].totalBytes == 600)
+}
+
 @Test("Reads start time of root-owned processes without elevated privileges")
 func readsRootProcessIdentity() throws {
     let identities = ProcessNetworkIdentities()

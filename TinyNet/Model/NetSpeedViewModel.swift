@@ -111,7 +111,7 @@ final class NetSpeedViewModel: ObservableObject {
                 self.appNetworkLoaded = true
                 switch result {
                 case .success(let usage):
-                    self.appNetworkUsage = usage
+                    self.appNetworkUsage = usage.filter { $0.totalBps > 0 }
                     self.appNetworkUnavailable = false
                 case .failure:
                     self.appNetworkUsage = []

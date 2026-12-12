@@ -6,6 +6,9 @@ struct MenuBarContentView: View {
 
     private static let cornerRadius: CGFloat = 12
     private static let contentInset: CGFloat = 5
+    private static let maxVisibleNetworkRows = 3
+    fileprivate static let networkRowHeight: CGFloat = 28
+    private static let networkSectionHeight: CGFloat = CGFloat(maxVisibleNetworkRows) * networkRowHeight
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,6 +22,8 @@ struct MenuBarContentView: View {
             menuDivider
 
             appNetworkSection
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.networkSectionHeight)
                 .padding(.vertical, 5)
 
             menuDivider
@@ -41,6 +46,9 @@ struct MenuBarContentView: View {
 
     @ViewBuilder
     private var appNetworkSection: some View {
+        let visibleUsage = activeAppNetworkUsage(
+            viewModel.appNetworkUsage, limit: Self.maxVisibleNetworkRows
+        )
         if viewModel.appNetworkUnavailable {
             networkStatus("menu.network.unavailable", systemImage: "wifi.exclamationmark")
         } else if !viewModel.appNetworkLoaded {
@@ -49,11 +57,10 @@ struct MenuBarContentView: View {
                 Text(String(localized: "menu.network.loading"))
                     .foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, minHeight: 64)
-        } else if viewModel.appNetworkUsage.isEmpty {
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if visibleUsage.isEmpty {
             networkStatus("menu.network.empty", systemImage: "network")
         } else {
-            let visibleUsage = viewModel.appNetworkUsage.prefix(5)
             let maximumBps = visibleUsage.map {
                 Double($0.downloadBps) + Double($0.uploadBps)
             }.max() ?? 0
@@ -63,6 +70,7 @@ struct MenuBarContentView: View {
                     AppNetworkRow(usage: usage, maximumBps: maximumBps)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -103,7 +111,7 @@ struct MenuBarContentView: View {
         Label(String(localized: key), systemImage: systemImage)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, minHeight: 64)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, 12)
     }
 }
@@ -177,14 +185,15 @@ private struct AppNetworkRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.top, 4)
-        .frame(height: 28, alignment: .top)
+        .frame(height: MenuBarContentView.networkRowHeight, alignment: .top)
         .help(description)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(description)
         .onAppear {
-            if let path = usage.application.bundlePath {
-                icon = NSWorkspace.shared.icon(forFile: path)
-            }
+            icon = usage.application.bundlePath.map { NSWorkspace.shared.icon(forFile: $0) }
+        }
+        .onChange(of: usage.application.bundlePath) { _, path in
+            icon = path.map { NSWorkspace.shared.icon(forFile: $0) }
         }
     }
 }

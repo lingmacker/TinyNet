@@ -185,13 +185,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No external app traffic detected yet."
+            "value" : "No active external app traffic."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "尚未检测到应用外部流量。"
+            "value" : "暂无应用外部流量。"
           }
         }
       }

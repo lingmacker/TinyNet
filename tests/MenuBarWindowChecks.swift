@@ -34,6 +34,24 @@ struct MenuBarWindowChecks {
                 if let button = view as? NSStatusBarButton { return [button] }
                 return view.subviews.flatMap(statusButtons)
             }
+            @MainActor func rowHasVisiblePixels(_ content: NSView, row: Int) -> Bool {
+                let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+                content.cacheDisplay(in: content.bounds, to: bitmap)
+                let scaleY = Double(bitmap.pixelsHigh) / Double(content.bounds.height)
+                let scaleX = Double(bitmap.pixelsWide) / Double(content.bounds.width)
+                let minY = Int((Double(73 + row * 28 + 4)) * scaleY)
+                let maxY = Int((Double(73 + (row + 1) * 28 - 4)) * scaleY)
+                let minX = Int(16.0 * scaleX)
+                let maxX = Int(304.0 * scaleX)
+                for y in stride(from: minY, to: maxY, by: 2) {
+                    for x in stride(from: minX, to: maxX, by: 4) {
+                        if let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.05 {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
             await settle()
             let button = app.windows.compactMap(\.contentView).flatMap(statusButtons)
                 .first { $0.target === controller }!
@@ -45,17 +63,27 @@ struct MenuBarWindowChecks {
             assert(panel.styleMask.contains(.nonactivatingPanel) && !panel.styleMask.contains(.titled))
             assert(panel.frame.width == 320)
             let initialHeight = panel.frame.height
+            assert(initialHeight < 220, "The menu must shrink to fit three process rows")
             let top = panel.frame.maxY
 
-            model.appNetworkUsage = (0..<5).map { index in
-                AppNetworkUsage(application: NetworkApplication(id: "\(index)", name: "Application \(index)", bundlePath: nil), downloadBps: UInt64(index * 1024))
+            func makeUsage(_ index: Int, downloadBps: UInt64) -> AppNetworkUsage {
+                let app = NetworkApplication(id: "\(index)", name: "Application \(index)", bundlePath: nil)
+                return AppNetworkUsage(application: app, downloadBps: downloadBps)
+            }
+
+            model.appNetworkUsage = (0...5).map { index in
+                makeUsage(index, downloadBps: UInt64(index * 1024))
             }
             model.appNetworkLoaded = true
             model.showResourceUsageEnabled = true
             await settle()
-            assert(panel.frame.height > initialHeight, "The menu must grow when app rows load: initial=\(initialHeight), frame=\(panel.frame), fitting=\(panel.contentView!.fittingSize)")
-            assert(panel.frame.maxY == top, "Resizing must keep the menu anchored below the status item")
+            assert(panel.frame.height == initialHeight, "The menu height must remain fixed when app rows load: initial=\(initialHeight), frame=\(panel.frame), fitting=\(panel.contentView!.fittingSize)")
+            assert(panel.frame.maxY == top, "The menu must stay anchored below the status item")
             assert(button.image!.size.width > imageWidth, "Enabling resource usage must resize the status item")
+            assert(activeAppNetworkUsage(model.appNetworkUsage).map(\.application.name) == (1...3).map { "Application \($0)" })
+            for row in 0..<3 {
+                assert(rowHasVisiblePixels(panel.contentView!, row: row), "Row \(row) must render when more than 3 active processes are present")
+            }
 
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 app.appearance = NSAppearance(named: appearance)
@@ -69,9 +97,37 @@ struct MenuBarWindowChecks {
                 try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/menu-window-\(name).png"))
             }
 
+            model.appNetworkUsage = (1...5).map { index in
+                let bps: UInt64 = (index == 2 || index == 4) ? UInt64(index * 1024) : 0
+                return makeUsage(index, downloadBps: bps)
+            }
+            await settle()
+            assert(panel.frame.height == initialHeight, "The menu height must stay unchanged when idle processes are removed")
+            assert(panel.frame.maxY == top)
+            assert(activeAppNetworkUsage(model.appNetworkUsage).map(\.application.name) == ["Application 2", "Application 4"])
+            for row in 0..<2 {
+                assert(rowHasVisiblePixels(panel.contentView!, row: row), "Active row \(row) must remain rendered")
+            }
+            for row in 2..<3 {
+                assert(!rowHasVisiblePixels(panel.contentView!, row: row), "Removed idle row \(row) must not be rendered")
+            }
+
+            model.appNetworkUsage = (1...5).map { index in
+                makeUsage(index, downloadBps: 0)
+            }
+            await settle()
+            assert(panel.frame.height == initialHeight, "The menu height must stay unchanged when all processes have zero speed")
+            assert(activeAppNetworkUsage(model.appNetworkUsage).isEmpty, "All zero-speed processes must be removed")
+
             model.appNetworkUsage = []
             await settle()
-            assert(panel.frame.height == initialHeight, "The menu must shrink when rows disappear")
+            assert(panel.frame.height == initialHeight, "The menu height must stay unchanged when the list is empty")
+
+            model.appNetworkUnavailable = true
+            await settle()
+            assert(panel.frame.height == initialHeight, "The menu height must stay unchanged when app traffic is unavailable")
+            model.appNetworkUnavailable = false
+            await settle()
             button.performClick(nil)
             assert(!panel.isVisible, "Clicking the status item again must close the menu")
             button.performClick(nil)
